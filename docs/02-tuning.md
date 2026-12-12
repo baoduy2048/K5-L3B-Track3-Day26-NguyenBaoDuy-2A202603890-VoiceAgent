@@ -88,6 +88,8 @@ Kiểm tra nhanh một câu: `voice-agent ask "câu hỏi"` → xem điểm củ
 | Endpoint tương thích OpenAI (Groq, OpenRouter, Ollama local) | `LLM_BASE_URL=...`, `LLM_MODEL=...`, `OPENAI_API_KEY=<key của endpoint đó>` |
 | Deepgram STT | `STT_PROVIDER=deepgram`, `STT_MODEL=nova-3`, `DEEPGRAM_API_KEY=...` |
 | Cartesia TTS | `TTS_PROVIDER=cartesia`, `TTS_VOICE=<voice id UUID>`, `CARTESIA_API_KEY=...` |
+| Chỉ một key Groq (miễn phí) | `LLM_PROVIDER=groq`, `STT_PROVIDER=groq`, `TTS_PROVIDER=piper`, `TTS_VOICE=vi_VN-vais1000-medium`, `GROQ_API_KEY=...` |
+| Piper TTS (offline, không cần key) | `TTS_PROVIDER=piper`, `TTS_VOICE=<tên giọng Piper>`; lần chạy đầu tự tải model giọng (~60 MB) |
 
 Lưu ý: endpoint tương thích OpenAI phải hỗ trợ **function calling**, nếu không agent sẽ
 không gọi được `search_knowledge`. Kiểm tra từng provider có hỗ trợ tiếng Việt trước khi chọn.

@@ -1,4 +1,4 @@
-"""CLI: voice-agent {check, ask, eval, run, submission-check}."""
+"""CLI: voice-agent {check, ask, eval, latency, run, submission-check}."""
 
 from __future__ import annotations
 
@@ -11,9 +11,11 @@ import sys
 from .config import PROJECT_ROOT, ConfigError, load_config
 from .evaluation import accuracy, load_cases, run_eval
 from .knowledge import KnowledgeBase
+from .latency import expand_paths, load_latencies, summarize
 from .tools import search_knowledge
 
 EVAL_PATH = PROJECT_ROOT / "eval" / "questions.json"
+TRANSCRIPT_GLOB = str(PROJECT_ROOT / "logs" / "transcript-*.jsonl")
 
 # Ngưỡng của checklist nộp bài (xem README, mục "Nộp bài").
 MIN_KB_ENTRIES = 15
@@ -72,6 +74,7 @@ def ping_provider(cfg, provider: str) -> tuple[bool, str]:
             {"x-api-key": key, "anthropic-version": "2023-06-01"},
         ),
         "deepgram": ("https://api.deepgram.com/v1/projects", {"Authorization": f"Token {key}"}),
+        "groq": ("https://api.groq.com/openai/v1/models", {"Authorization": f"Bearer {key}"}),
         "cartesia": (
             "https://api.cartesia.ai/voices",
             {"X-API-Key": key, "Cartesia-Version": "2025-04-16"},
@@ -115,6 +118,23 @@ def cmd_eval(args: argparse.Namespace) -> int:
     acc = accuracy(results)
     print(f"\nRetrieval accuracy: {acc:.0%} ({sum(r.passed for r in results)}/{len(results)})")
     return 0 if acc >= MIN_EVAL_ACCURACY else 1
+
+
+def cmd_latency(args: argparse.Namespace) -> int:
+    paths = expand_paths(args.paths or [TRANSCRIPT_GLOB])
+    missing = [p for p in paths if not p.is_file()]
+    if missing:
+        print(f"✗ Không tìm thấy file: {', '.join(map(str, missing))}")
+        return 1
+    values = load_latencies(paths)
+    if not values:
+        print(f"✗ Chưa có số đo latency trong {len(paths)} file transcript.")
+        return 1
+    stats = summarize(values)
+    print(f"Transcript: {len(paths)} file · {stats['count']} lượt có số đo")
+    for name in ("mean", "p50", "p90", "max"):
+        print(f"  {name:<5} {stats[name]:.3f} s")
+    return 0
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -213,6 +233,10 @@ def build_parser() -> argparse.ArgumentParser:
     ev = sub.add_parser("eval", help="Đo retrieval accuracy trên eval/questions.json (offline)")
     ev.add_argument("--path", default=EVAL_PATH)
     ev.set_defaults(func=cmd_eval)
+
+    lat = sub.add_parser("latency", help="Latency trung bình và p90 từ transcript (offline)")
+    lat.add_argument("paths", nargs="*", help="File transcript JSONL, nhận glob (mặc định: logs/)")
+    lat.set_defaults(func=cmd_latency)
 
     run = sub.add_parser("run", help="Chạy voice agent, mở http://localhost:7860/client")
     run.add_argument("--host", default="localhost")

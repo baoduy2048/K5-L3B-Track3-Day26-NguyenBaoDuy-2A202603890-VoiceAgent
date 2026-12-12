@@ -31,6 +31,7 @@ from pipecat.workers.runner import WorkerRunner
 
 from .config import AgentConfig, load_config
 from .knowledge import KnowledgeBase
+from .latency import LATENCY_ROLE, make_latency_observer
 from .prompts import build_system_prompt
 from .services import build_llm, build_stt, build_tts, build_vad
 from .tools import SEARCH_KNOWLEDGE, knowledge_tool_schema, make_knowledge_handler
@@ -70,10 +71,16 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments, cfg: A
         ]
     )
 
+    def log_latency(seconds: float) -> None:
+        logger.info("Latency lượt này: {:.3f}s", seconds)
+        transcript.write(LATENCY_ROLE, f"{seconds:.3f}s", latency_s=round(seconds, 3))
+
     worker = PipelineWorker(
         pipeline,
         # enable_metrics: log TTFB/processing time của STT, LLM, TTS -> dùng cho bảng latency.
         params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
+        # Bài nâng cao C: ghi latency mỗi lượt vào transcript -> `voice-agent latency`.
+        observers=[make_latency_observer(log_latency)],
     )
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)
@@ -89,8 +96,8 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments, cfg: A
     @worker.rtvi.event_handler("on_client_ready")
     async def on_client_ready(rtvi):
         if cfg.greeting:
+            # Không ghi transcript ở đây: assistant aggregator ghi câu chào khi bot đọc xong.
             context.add_message({"role": "assistant", "content": cfg.greeting})
-            transcript.write("assistant", cfg.greeting, greeting=True)
             await worker.queue_frames([TTSSpeakFrame(cfg.greeting)])
         else:
             context.add_message(

@@ -6,15 +6,17 @@ Module này thuần Python, không import Pipecat, để test nhanh và không c
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-LLM_PROVIDERS = ("openai", "anthropic")
-STT_PROVIDERS = ("openai", "deepgram")
-TTS_PROVIDERS = ("openai", "cartesia")
+LLM_PROVIDERS = ("openai", "anthropic", "groq")
+STT_PROVIDERS = ("openai", "deepgram", "groq")
+# piper chạy offline trên máy, không cần API key.
+TTS_PROVIDERS = ("openai", "cartesia", "piper")
 
 # Provider -> biến môi trường chứa API key.
 API_KEY_ENV = {
@@ -22,15 +24,20 @@ API_KEY_ENV = {
     "anthropic": "ANTHROPIC_API_KEY",
     "deepgram": "DEEPGRAM_API_KEY",
     "cartesia": "CARTESIA_API_KEY",
+    "groq": "GROQ_API_KEY",
 }
 
 DEFAULT_MODELS = {
     ("llm", "openai"): "gpt-4.1-mini",
     ("llm", "anthropic"): "",  # để Pipecat chọn mặc định
+    ("llm", "groq"): "openai/gpt-oss-120b",
     ("stt", "openai"): "gpt-4o-transcribe",
     ("stt", "deepgram"): "nova-3",
+    # Bản turbo kém hơn với ngôn ngữ khác tiếng Anh; large-v3 chính xác hơn cho tiếng Việt.
+    ("stt", "groq"): "whisper-large-v3",
     ("tts", "openai"): "gpt-realtime-2.1-mini",
     ("tts", "cartesia"): "",  # để Pipecat chọn mặc định
+    ("tts", "piper"): "",  # Piper chọn theo TTS_VOICE (tên model giọng)
 }
 
 PLACEHOLDER_KEYS = {"", "sk-replace_me", "replace_me"}
@@ -59,6 +66,8 @@ class AgentConfig:
 
     stt_provider: str = "openai"
     stt_model: str = ""
+    # Gợi ý từ vựng domain cho Whisper (openai/groq), giúp nghe đúng thuật ngữ.
+    stt_prompt: str = ""
 
     tts_provider: str = "openai"
     tts_model: str = ""
@@ -80,7 +89,9 @@ class AgentConfig:
         return explicit or DEFAULT_MODELS.get((kind, provider), "")
 
     def required_providers(self) -> set[str]:
-        return {self.llm_provider, self.stt_provider, self.tts_provider}
+        """Provider cần API key (bỏ qua provider chạy offline như piper)."""
+        used = {self.llm_provider, self.stt_provider, self.tts_provider}
+        return {p for p in used if p in API_KEY_ENV}
 
     def api_key(self, provider: str) -> str:
         return self.api_keys.get(provider, "")
@@ -105,6 +116,8 @@ class AgentConfig:
             errors.append(f"KNOWLEDGE_PATH không tồn tại: {self.knowledge_path}")
         if self.tts_provider == "cartesia" and not _looks_like_uuid(self.tts_voice):
             errors.append("TTS_VOICE với cartesia phải là voice id dạng UUID")
+        if self.tts_provider == "piper" and not _looks_like_piper_voice(self.tts_voice):
+            errors.append("TTS_VOICE với piper phải là tên giọng, vd: vi_VN-vais1000-medium")
 
         for provider in sorted(self.required_providers()):
             env_name = API_KEY_ENV.get(provider)
@@ -166,6 +179,7 @@ def load_config(env: Mapping[str, str] | None = None) -> AgentConfig:
         llm_max_tokens=_parse(errors, "LLM_MAX_TOKENS", get("LLM_MAX_TOKENS", "300"), int),
         stt_provider=get("STT_PROVIDER", "openai").lower() or "openai",
         stt_model=get("STT_MODEL"),
+        stt_prompt=get("STT_PROMPT"),
         tts_provider=get("TTS_PROVIDER", "openai").lower() or "openai",
         tts_model=get("TTS_MODEL"),
         tts_voice=get("TTS_VOICE", "marin"),
@@ -219,6 +233,13 @@ def _check_choice(errors: list[str], name: str, value: str, allowed: tuple[str, 
 def _check_range(errors: list[str], name: str, value: float, lo: float, hi: float) -> None:
     if not lo <= value <= hi:
         errors.append(f"{name}={value} phải nằm trong [{lo}, {hi}]")
+
+
+PIPER_VOICE = re.compile(r"[a-z]{2,3}_[A-Z]{2}-[A-Za-z0-9_]+-(x_low|low|medium|high)")
+
+
+def _looks_like_piper_voice(value: str) -> bool:
+    return PIPER_VOICE.fullmatch(value) is not None
 
 
 def _looks_like_uuid(value: str) -> bool:
